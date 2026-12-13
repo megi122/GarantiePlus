@@ -84,10 +84,40 @@ public class MainActivity extends Activity {
         }catch(Exception e){Toast.makeText(this,"Erreur de lecture de la facture.",Toast.LENGTH_LONG).show();}
     }
     private void fillFromOcr(String raw){
-        String[] lines=raw.split("\\r?\\n");for(String line:lines){String s=line.trim();if(s.length()>2&&sellerField.getText().toString().trim().isEmpty()){sellerField.setText(s.length()>45?s.substring(0,45):s);break;}}
-        Matcher dm=Pattern.compile("(\\d{1,2})[./-](\\d{1,2})[./-](20\\d{2})").matcher(raw);if(dm.find()){String d=String.format(Locale.US,"%04d-%02d-%02d",Integer.parseInt(dm.group(3)),Integer.parseInt(dm.group(2)),Integer.parseInt(dm.group(1)));dateField.setText(d);}
-        Matcher pm=Pattern.compile("(\\d{1,5}[,.]\\d{2})\\s*€").matcher(raw);if(pm.find())priceField.setText(pm.group(1).replace(',','.'));
-        if(productField.getText().toString().trim().isEmpty())productField.setText("Achat à identifier");
+        String[] lines=raw.split("\\r?\\n");
+        String normalized=raw.toLowerCase(Locale.FRANCE);
+        String seller=detectSeller(lines,normalized);
+        if(seller!=null)sellerField.setText(seller);
+        Matcher dm=Pattern.compile("(\\d{1,2})[./-](\\d{1,2})[./-](20\\d{2})").matcher(raw);
+        if(dm.find()){String d=String.format(Locale.US,"%04d-%02d-%02d",Integer.parseInt(dm.group(3)),Integer.parseInt(dm.group(2)),Integer.parseInt(dm.group(1)));dateField.setText(d);}
+        String price=detectTotal(lines);
+        if(price!=null)priceField.setText(price);
+        String product=detectProduct(lines);
+        if(product!=null)productField.setText(product);else if(productField.getText().toString().trim().isEmpty())productField.setText("Achat à identifier");
+        if(yearsField.getText().toString().trim().isEmpty())yearsField.setText("2");
     }
+    private String detectSeller(String[] lines,String normalized){
+        String[] brands={"Auchan","Carrefour","E.Leclerc","Leclerc","Intermarché","Lidl","Aldi","Fnac","Darty","Boulanger","Decathlon","IKEA","Cdiscount","Amazon"};
+        for(String brand:brands)if(normalized.contains(brand.toLowerCase(Locale.FRANCE)))return brand;
+        for(int i=0;i<Math.min(lines.length,7);i++){String s=lines[i].trim();if(s.length()>2&&s.length()<40&&!isNoise(s)&&!containsDate(s)&&!containsMoney(s)&&!s.matches(".*\\d{4,}.*"))return s;}
+        return null;
+    }
+    private String detectTotal(String[] lines){
+        Pattern money=Pattern.compile("(\\d{1,5}[,.]\\d{2})\\s*€?",Pattern.CASE_INSENSITIVE);
+        for(String line:lines){String low=line.toLowerCase(Locale.FRANCE);if(low.contains("total")){Matcher m=money.matcher(line);String found=null;while(m.find())found=m.group(1);if(found!=null)return found.replace(',','.');}}
+        Matcher m=Pattern.compile("(\\d{1,5}[,.]\\d{2})\\s*€").matcher(String.join("\n",lines));String found=null;while(m.find())found=m.group(1);return found==null?null:found.replace(',','.');
+    }
+    private String detectProduct(String[] lines){
+        Pattern money=Pattern.compile("\\d{1,5}[,.]\\d{2}");
+        for(String line:lines){String s=line.trim();String low=s.toLowerCase(Locale.FRANCE);if(s.length()<4||s.length()>65||isNoise(s)||!money.matcher(s).find())continue;
+            if(low.contains("total")||low.contains("tva")||low.contains("carte")||low.contains("reçu")||low.contains("garantie")||low.contains("caisse")||low.contains("ticket"))continue;
+            String cleaned=s.replaceAll("\\s+\\d{1,5}[,.]\\d{2}\\s*€?\\s*$","").trim();
+            if(cleaned.length()>=3&&!cleaned.matches("[0-9\\s./-]+"))return cleaned;
+        }
+        return null;
+    }
+    private boolean isNoise(String s){String x=s.toLowerCase(Locale.FRANCE);String[] words={"vous avez été","accueilli","bienvenue","téléphone","www.","merci de votre visite","à bientôt","fidélité","articles","garantie légale","hôte","caisse","ticket"};for(String w:words)if(x.contains(w))return true;return false;}
+    private boolean containsDate(String s){return Pattern.compile("\\d{1,2}[./-]\\d{1,2}[./-]20\\d{2}").matcher(s).find();}
+    private boolean containsMoney(String s){return Pattern.compile("\\d+[,.]\\d{2}").matcher(s).find();}
     private void save(){prefs.edit().putString("items",items.toString()).apply();}
 }
