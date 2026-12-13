@@ -2,20 +2,34 @@ package com.garantieplus.app;
 
 import android.app.*;
 import android.os.Bundle;
+import android.os.Environment;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.view.*;
 import android.widget.*;
+import android.content.Intent;
+import android.net.Uri;
+import androidx.core.content.FileProvider;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
 import org.json.*;
+import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.*;
+import java.util.regex.*;
 
 public class MainActivity extends Activity {
     private final int BG=Color.rgb(16,16,16), PANEL=Color.rgb(29,29,29), GOLD=Color.rgb(213,180,106), WHITE=Color.rgb(247,244,237), MUTED=Color.rgb(170,170,170);
     private LinearLayout root, list;
     private JSONArray items;
     private android.content.SharedPreferences prefs;
+    private EditText productField,sellerField,priceField,dateField,yearsField;
+    private String receiptPath="";
+    private static final int REQUEST_CAMERA=701;
+    private Uri cameraUri;
+
     public void onCreate(Bundle b){super.onCreate(b);getWindow().setStatusBarColor(BG);getWindow().setNavigationBarColor(BG);prefs=getSharedPreferences("gp",0);try{items=new JSONArray(prefs.getString("items","[]"));}catch(Exception e){items=new JSONArray();}build();}
     private TextView text(String s,int size,int color,boolean bold){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);if(bold)t.setTypeface(null,Typeface.BOLD);return t;}
     private GradientDrawable bg(int color,int stroke){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(28);if(stroke!=0)d.setStroke(1,stroke);return d;}
@@ -42,13 +56,38 @@ public class MainActivity extends Activity {
             card.addView(text(o.optString("seller","Vendeur non indiqué")+" · "+o.optString("price","")+" €",12,MUTED,false));
             String exp=new SimpleDateFormat("dd/MM/yyyy",Locale.FRANCE).format(new Date(end(o)));
             card.addView(text("Fin indicative de garantie : "+exp,12,WHITE,false));
+            if(!o.optString("receipt","").isEmpty())card.addView(text("✓ Facture photographiée",12,GOLD,true));
             Button del=new Button(this);del.setText("Supprimer");del.setTextColor(GOLD);del.setAllCaps(false);del.setBackgroundColor(Color.TRANSPARENT);del.setOnClickListener(v->{items.remove(index);save();render();});card.addView(del);list.addView(card);
         }}
     private EditText field(LinearLayout box,String hint){EditText e=new EditText(this);e.setSingleLine(true);e.setHint(hint);e.setHintTextColor(MUTED);e.setTextColor(WHITE);e.setPadding(12,8,12,8);e.setBackground(bg(BG,GOLD));LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,5,0,8);box.addView(e,p);return e;}
-    private void form(){LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(20,10,20,10);box.setBackgroundColor(PANEL);
-        EditText product=field(box,"Nom du produit *"),seller=field(box,"Magasin / vendeur"),price=field(box,"Prix en euros"),date=field(box,"Date YYYY-MM-DD (ex. 2026-12-13)"),years=field(box,"Durée en années (2 par défaut)");
-        date.setText(new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date()));years.setText("2");
+    private void form(){receiptPath="";LinearLayout box=new LinearLayout(this);box.setOrientation(1);box.setPadding(20,10,20,10);box.setBackgroundColor(PANEL);
+        productField=field(box,"Nom du produit *");sellerField=field(box,"Magasin / vendeur");priceField=field(box,"Prix en euros");dateField=field(box,"Date YYYY-MM-DD (ex. 2026-12-13)");yearsField=field(box,"Durée en années (2 par défaut)");
+        dateField.setText(new SimpleDateFormat("yyyy-MM-dd",Locale.US).format(new Date()));yearsField.setText("2");
+        Button scan=button("📷  Photographier et lire la facture");scan.setOnClickListener(v->captureReceipt());box.addView(scan);
+        TextView help=text("La lecture automatique peut se tromper : vérifie les champs avant d'enregistrer.",11,MUTED,false);help.setPadding(2,8,2,2);box.addView(help);
         ScrollView sc=new ScrollView(this);sc.addView(box);AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Nouvel achat").setView(sc).setNegativeButton("Annuler",null).setPositiveButton("Enregistrer",null).create();
-        dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(w->{if(product.getText().toString().trim().isEmpty()){product.setError("Obligatoire");return;}try{JSONObject o=new JSONObject();o.put("product",product.getText().toString());o.put("seller",seller.getText().toString());o.put("price",price.getText().toString());o.put("date",date.getText().toString());o.put("years",Integer.parseInt(years.getText().toString()));new SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(date.getText().toString());items.put(o);save();dialog.dismiss();build();}catch(Exception ex){date.setError("Vérifie la date et la durée");}}));dialog.show();}
+        dialog.setOnShowListener(v->dialog.getButton(-1).setOnClickListener(w->{if(productField.getText().toString().trim().isEmpty()){productField.setError("Obligatoire");return;}try{JSONObject o=new JSONObject();o.put("product",productField.getText().toString());o.put("seller",sellerField.getText().toString());o.put("price",priceField.getText().toString());o.put("date",dateField.getText().toString());o.put("years",Integer.parseInt(yearsField.getText().toString()));new SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(dateField.getText().toString());o.put("receipt",receiptPath);items.put(o);save();dialog.dismiss();build();}catch(Exception ex){dateField.setError("Vérifie la date et la durée");}}));dialog.show();}
+    private void captureReceipt(){
+        try{
+            File dir=getExternalFilesDir(Environment.DIRECTORY_PICTURES);if(dir==null)throw new Exception("Dossier photo indisponible");if(!dir.exists())dir.mkdirs();
+            File photo=File.createTempFile("facture_"+System.currentTimeMillis(),".jpg",dir);receiptPath=photo.getAbsolutePath();
+            cameraUri=FileProvider.getUriForFile(this,getPackageName()+".fileprovider",photo);
+            Intent intent=new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);intent.putExtra(android.provider.MediaStore.EXTRA_OUTPUT,cameraUri);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            startActivityForResult(intent,REQUEST_CAMERA);
+        }catch(Exception e){Toast.makeText(this,"Impossible d'ouvrir l'appareil photo : "+e.getMessage(),Toast.LENGTH_LONG).show();}
+    }
+    @Override protected void onActivityResult(int requestCode,int resultCode,Intent data){super.onActivityResult(requestCode,resultCode,data);if(requestCode!=REQUEST_CAMERA)return;if(resultCode==RESULT_OK&&!receiptPath.isEmpty()){readReceipt();}else{receiptPath="";Toast.makeText(this,"Photo annulée.",Toast.LENGTH_SHORT).show();}}
+    private void readReceipt(){
+        try{
+            InputImage image=InputImage.fromFilePath(this,Uri.fromFile(new File(receiptPath)));
+            TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).process(image).addOnSuccessListener(result->{String raw=result.getText();if(raw.trim().isEmpty()){Toast.makeText(this,"Aucun texte détecté. Essaie avec une photo plus nette.",Toast.LENGTH_LONG).show();return;}fillFromOcr(raw);Toast.makeText(this,"Facture lue ! Vérifie les informations détectées.",Toast.LENGTH_LONG).show();}).addOnFailureListener(e->Toast.makeText(this,"Lecture impossible. La photo reste jointe à l'achat.",Toast.LENGTH_LONG).show());
+        }catch(Exception e){Toast.makeText(this,"Erreur de lecture de la facture.",Toast.LENGTH_LONG).show();}
+    }
+    private void fillFromOcr(String raw){
+        String[] lines=raw.split("\\r?\\n");for(String line:lines){String s=line.trim();if(s.length()>2&&sellerField.getText().toString().trim().isEmpty()){sellerField.setText(s.length()>45?s.substring(0,45):s);break;}}
+        Matcher dm=Pattern.compile("(\\d{1,2})[./-](\\d{1,2})[./-](20\\d{2})").matcher(raw);if(dm.find()){String d=String.format(Locale.US,"%04d-%02d-%02d",Integer.parseInt(dm.group(3)),Integer.parseInt(dm.group(2)),Integer.parseInt(dm.group(1)));dateField.setText(d);}
+        Matcher pm=Pattern.compile("(\\d{1,5}[,.]\\d{2})\\s*€").matcher(raw);if(pm.find())priceField.setText(pm.group(1).replace(',','.'));
+        if(productField.getText().toString().trim().isEmpty())productField.setText("Achat à identifier");
+    }
     private void save(){prefs.edit().putString("items",items.toString()).apply();}
 }
