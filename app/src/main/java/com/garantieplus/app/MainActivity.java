@@ -88,13 +88,21 @@ public class MainActivity extends Activity {
         String normalized=raw.toLowerCase(Locale.FRANCE);
         String seller=detectSeller(lines,normalized);
         if(seller!=null)sellerField.setText(seller);
-        Matcher dm=Pattern.compile("(\\d{1,2})[./-](\\d{1,2})[./-](20\\d{2})").matcher(raw);
-        if(dm.find()){String d=String.format(Locale.US,"%04d-%02d-%02d",Integer.parseInt(dm.group(3)),Integer.parseInt(dm.group(2)),Integer.parseInt(dm.group(1)));dateField.setText(d);}
+        String date=detectFrenchDate(raw);
+        if(date!=null)dateField.setText(date);
         String price=detectTotal(lines);
         if(price!=null)priceField.setText(price);
         String product=detectProduct(lines);
-        if(product!=null)productField.setText(product);else if(productField.getText().toString().trim().isEmpty())productField.setText("Achat à identifier");
-        if(yearsField.getText().toString().trim().isEmpty())yearsField.setText("2");
+        productField.setText(product==null?"Article à identifier":product);
+        yearsField.setText("2");
+    }
+    private String detectFrenchDate(String raw){
+        Matcher numeric=Pattern.compile("(\\d{1,2})[./-](\\d{1,2})[./-](20\\d{2})").matcher(raw);
+        if(numeric.find())return String.format(Locale.US,"%04d-%02d-%02d",Integer.parseInt(numeric.group(3)),Integer.parseInt(numeric.group(2)),Integer.parseInt(numeric.group(1)));
+        String[] months={"janvier","février","mars","avril","mai","juin","juillet","août","septembre","octobre","novembre","décembre"};
+        Matcher words=Pattern.compile("(?i)\\b(?:le\\s+)?(\\d{1,2})\\s+(janvier|février|fevrier|mars|avril|mai|juin|juillet|août|aout|septembre|octobre|novembre|décembre|decembre)\\s+(20\\d{2})").matcher(raw);
+        if(words.find()){String month=words.group(2).toLowerCase(Locale.FRANCE);int m=0;for(int i=0;i<months.length;i++)if(months[i].equals(month)||months[i].replace("é","e").replace("û","u").equals(month)){m=i+1;break;}if(m>0)return String.format(Locale.US,"%04d-%02d-%02d",Integer.parseInt(words.group(3)),m,Integer.parseInt(words.group(1)));}
+        return null;
     }
     private String detectSeller(String[] lines,String normalized){
         String[] brands={"Auchan","Carrefour","E.Leclerc","Leclerc","Intermarché","Lidl","Aldi","Fnac","Darty","Boulanger","Decathlon","IKEA","Cdiscount","Amazon"};
@@ -103,21 +111,25 @@ public class MainActivity extends Activity {
         return null;
     }
     private String detectTotal(String[] lines){
-        Pattern money=Pattern.compile("(\\d{1,5}[,.]\\d{2})\\s*€?",Pattern.CASE_INSENSITIVE);
+        Pattern money=Pattern.compile("(\\d{1,5}[,.]\\d{2})\\s*€?");
         for(String line:lines){String low=line.toLowerCase(Locale.FRANCE);if(low.contains("total")){Matcher m=money.matcher(line);String found=null;while(m.find())found=m.group(1);if(found!=null)return found.replace(',','.');}}
-        Matcher m=Pattern.compile("(\\d{1,5}[,.]\\d{2})\\s*€").matcher(String.join("\n",lines));String found=null;while(m.find())found=m.group(1);return found==null?null:found.replace(',','.');
+        for(String line:lines){String low=line.toLowerCase(Locale.FRANCE);if(low.contains("brut")||low.contains("net")||low.contains("tva"))continue;Matcher m=Pattern.compile("(\\d{1,5}[,.]\\d{2})\\s*€").matcher(line);String found=null;while(m.find())found=m.group(1);if(found!=null)return found.replace(',','.');}
+        return null;
     }
     private String detectProduct(String[] lines){
+        boolean itemSection=true;
         Pattern money=Pattern.compile("\\d{1,5}[,.]\\d{2}");
-        for(String line:lines){String s=line.trim();String low=s.toLowerCase(Locale.FRANCE);if(s.length()<4||s.length()>65||isNoise(s)||!money.matcher(s).find())continue;
-            if(low.contains("total")||low.contains("tva")||low.contains("carte")||low.contains("reçu")||low.contains("garantie")||low.contains("caisse")||low.contains("ticket"))continue;
+        for(String line:lines){String s=line.trim();String low=s.toLowerCase(Locale.FRANCE);
+            if(low.matches(".*\\btotal\\b.*")){itemSection=false;continue;}
+            if(!itemSection||s.length()<4||s.length()>65||isNoise(s)||!money.matcher(s).find())continue;
+            if(low.contains("tva")||low.contains("carte")||low.contains("reçu")||low.contains("garantie")||low.contains("caisse")||low.contains("ticket")||low.contains("brut")||low.contains("net"))continue;
             String cleaned=s.replaceAll("\\s+\\d{1,5}[,.]\\d{2}\\s*€?\\s*$","").trim();
-            if(cleaned.length()>=3&&!cleaned.matches("[0-9\\s./-]+"))return cleaned;
+            if(cleaned.length()>=3&&!cleaned.matches("[0-9\\s./-]+")&&!cleaned.matches(".*\\d{6,}.*"))return cleaned;
         }
         return null;
     }
     private boolean isNoise(String s){String x=s.toLowerCase(Locale.FRANCE);String[] words={"vous avez été","accueilli","bienvenue","téléphone","www.","merci de votre visite","à bientôt","fidélité","articles","garantie légale","hôte","caisse","ticket"};for(String w:words)if(x.contains(w))return true;return false;}
-    private boolean containsDate(String s){return Pattern.compile("\\d{1,2}[./-]\\d{1,2}[./-]20\\d{2}").matcher(s).find();}
+    private boolean containsDate(String s){return detectFrenchDate(s)!=null;}
     private boolean containsMoney(String s){return Pattern.compile("\\d+[,.]\\d{2}").matcher(s).find();}
     private void save(){prefs.edit().putString("items",items.toString()).apply();}
 }
